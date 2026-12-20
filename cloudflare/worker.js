@@ -17,11 +17,99 @@ async function foxidProfile(accessToken){
  const data=await response.json().catch(()=>null);
  return data&&data.id!=null&&data.username?{id:String(data.id),username:String(data.username)}:null;
 }
+
+const GITHUB_CLIENT_ID = "Ov23limqTXZrxRDS21jU";
+const GITHUB_CALLBACK = "https://videoland-api.qzzszkeeu8is.workers.dev/api/auth/github/callback";
+const VIDEOLAND_HOME = "https://videoland.onrender.com";
+function githubRedirect(code){
+ const target=new URL(VIDEOLAND_HOME);
+ if(code)target.searchParams.set("github_error",code);
+ return Response.redirect(target.toString(),302);
+}
+async function githubCallback(request,env){
+ const url=new URL(request.url),state=url.searchParams.get("state"),code=url.searchParams.get("code");
+ if(url.searchParams.has("error"))return githubRedirect("cancelled");
+ if(!state||!code)return githubRedirect("invalid_callback");
+ const stateRow=await env.DB.prepare("SELECT user_id FROM github_oauth_states WHERE state_hash=? AND expires_at>?").bind(await digest(state),new Date().toISOString()).first();
+ if(!stateRow)return githubRedirect("expired_state");
+ await env.DB.prepare("DELETE FROM github_oauth_states WHERE state_hash=?").bind(await digest(state)).run();
+ const tokenResponse=await fetch("https://github.com/login/oauth/access_token",{
+  method:"POST",headers:{"accept":"application/json","content-type":"application/json"},
+  body:JSON.stringify({client_id:GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,code,redirect_uri:GITHUB_CALLBACK})
+ });
+ const tokenData=await tokenResponse.json().catch(()=>null);
+ if(!tokenResponse.ok||!tokenData?.access_token)return githubRedirect("token_exchange_failed");
+ const profileResponse=await fetch("https://api.github.com/user",{
+  headers:{authorization:"Bearer "+tokenData.access_token,accept:"application/vnd.github+json","x-github-api-version":"2022-11-28","user-agent":"VideoLand"}
+ });
+ const profile=await profileResponse.json().catch(()=>null);
+ if(!profileResponse.ok||!profile?.id||!profile?.login)return githubRedirect("profile_failed");
+ const githubId=String(profile.id),githubLogin=String(profile.login).slice(0,80);
+ let user;
+ if(stateRow.user_id){
+  user=await env.DB.prepare("SELECT id,username FROM users WHERE id=? AND status='active'").bind(stateRow.user_id).first();
+  if(!user)return githubRedirect("link_session_expired");
+  const existing=await env.DB.prepare("SELECT user_id FROM github_identities WHERE github_user_id=?").bind(githubId).first();
+  if(existing&&existing.user_id!==user.id)return githubRedirect("already_linked");
+  const other=await env.DB.prepare("SELECT github_user_id FROM github_identities WHERE user_id=?").bind(user.id).first();
+  if(other&&other.github_user_id!==githubId)return githubRedirect("account_already_has_github");
+  await env.DB.prepare("INSERT OR IGNORE INTO github_identities(github_user_id,user_id,github_login) VALUES(?,?,?)").bind(githubId,user.id,githubLogin).run();
+ }else{
+  const mapped=await env.DB.prepare("SELECT u.id,u.username FROM github_identities g JOIN users u ON u.id=g.user_id WHERE g.github_user_id=? AND u.status='active'").bind(githubId).first();
+  if(mapped)user=mapped;
+  else{
+   let base=githubLogin.replace(/[^a-zA-Z0-9_]/g,"_").slice(0,18);
+   if(base.length<3)base="githubuser";
+   let username=base;
+   for(let i=0;i<8;i++){
+    const taken=await env.DB.prepare("SELECT id FROM users WHERE username=? COLLATE NOCASE").bind(username).first();
+    if(!taken)break;
+    username=base.slice(0,18)+"_"+random(4).replace(/[^a-zA-Z0-9]/g,"").slice(0,4);
+   }
+   if(await env.DB.prepare("SELECT id FROM users WHERE username=? COLLATE NOCASE").bind(username).first())return githubRedirect("username_unavailable");
+   user={id:id(),username};
+   const salt=random(16),hash=await passwordHash(random(48),salt);
+   await env.DB.prepare("INSERT INTO users(id,username,password_hash,password_salt) VALUES(?,?,?,?)").bind(user.id,user.username,hash,salt).run();
+   await env.DB.prepare("INSERT INTO github_identities(github_user_id,user_id,github_login) VALUES(?,?,?)").bind(githubId,user.id,githubLogin).run();
+  }
+ }
+ const exchangeCode=random(32);
+ await env.DB.prepare("INSERT INTO github_oauth_codes(code_hash,user_id,expires_at) VALUES(?,?,?)").bind(await digest(exchangeCode),user.id,new Date(Date.now()+2*60*1000).toISOString()).run();
+ const target=new URL(VIDEOLAND_HOME);target.searchParams.set("github_code",exchangeCode);
+ return Response.redirect(target.toString(),302);
+}
+
 async function handle(request,env){
  
  const url=new URL(request.url),path=url.pathname;
  if(request.method==="OPTIONS")return new Response(null,{status:204});
  if(path==="/health"||path==="/api/health")return json({ok:true,service:"VideoLand API",database:"connected"});
+ if(path==="/api/auth/github/start"&&request.method==="POST"){
+  if(!env.GITHUB_CLIENT_SECRET)return json({error:"GitHub sign-in is not configured yet. Add the GitHub OAuth client secret in Cloudflare."},503);
+  const d=await body(request),link=d.link===true;
+  const local=link?await auth(request,env):null;
+  if(link&&!local)return json({error:"Sign in to VideoLand first, then link GitHub."},401);
+  const state=random(32),expires=new Date(Date.now()+10*60*1000).toISOString();
+  await env.DB.prepare("DELETE FROM github_oauth_states WHERE expires_at<=?").bind(new Date().toISOString()).run();
+  await env.DB.prepare("INSERT INTO github_oauth_states(state_hash,user_id,expires_at) VALUES(?,?,?)").bind(await digest(state),local?.id||null,expires).run();
+  const authorize=new URL("https://github.com/login/oauth/authorize");
+  authorize.searchParams.set("client_id",GITHUB_CLIENT_ID);
+  authorize.searchParams.set("redirect_uri",GITHUB_CALLBACK);
+  authorize.searchParams.set("scope","read:user");
+  authorize.searchParams.set("state",state);
+  return json({url:authorize.toString()});
+ }
+ if(path==="/api/auth/github/callback"&&request.method==="GET")return await githubCallback(request,env);
+ if(path==="/api/auth/github/exchange"&&request.method==="POST"){
+  const d=await body(request),code=String(d.code||"");
+  if(code.length<20||code.length>200)return json({error:"Invalid or expired GitHub sign-in code."},400);
+  const row=await env.DB.prepare("DELETE FROM github_oauth_codes WHERE code_hash=? AND expires_at>? RETURNING user_id").bind(await digest(code),new Date().toISOString()).first();
+  if(!row)return json({error:"This GitHub sign-in link has expired or was already used. Please try again."},401);
+  const user=await env.DB.prepare("SELECT id,username FROM users WHERE id=? AND status='active'").bind(row.user_id).first();
+  if(!user)return json({error:"VideoLand account is unavailable."},401);
+  return json({token:await issueSession(user,env),user});
+ }
+
  if(path==="/api/auth/register"&&request.method==="POST"){
   const d=await body(request),username=String(d.username||"").trim(),password=String(d.password||"");
   if(!/^[a-zA-Z0-9_]{3,24}$/.test(username))return json({error:"Username must be 3–24 letters, numbers, or underscores."},400);
