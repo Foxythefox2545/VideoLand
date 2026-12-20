@@ -1,7 +1,7 @@
 const ORIGINS = new Set(["https://videoland-635.pages.dev","https://videoland.onrender.com"]);
 const json = (data,status=200,headers={}) => new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8",...headers}});
 const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b)));
-const unb64 = s => Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const unb64 = s => { const normalized=s.replaceAll('-','+').replaceAll('_','/'); const padded=normalized+'='.repeat((4-normalized.length%4)%4); return Uint8Array.from(atob(padded),c=>c.charCodeAt(0)); };
 const hex = b => [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
 const digest = async v => hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v)));
 const random = (n=32) => {const b=crypto.getRandomValues(new Uint8Array(n));return b64(b).replaceAll("+","-").replaceAll("/","_").replaceAll("=","");};
