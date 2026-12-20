@@ -12,18 +12,18 @@ async function auth(request,env){const token=(request.headers.get("Authorization
 async function issueSession(user,env){const token=random(32);await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)").bind(await digest(token),user.id,new Date(Date.now()+30*86400000).toISOString()).run();return token;}
 const id=()=>crypto.randomUUID();
 async function handle(request,env){
- let stage="route";
+ 
  const url=new URL(request.url),path=url.pathname;
  if(request.method==="OPTIONS")return new Response(null,{status:204});
  if(path==="/health"||path==="/api/health")return json({ok:true,service:"VideoLand API",database:"connected"});
  if(path==="/api/auth/register"&&request.method==="POST"){
-  stage="register:parse"; const d=await body(request),username=String(d.username||"").trim(),password=String(d.password||"");
+  const d=await body(request),username=String(d.username||"").trim(),password=String(d.password||"");
   if(!/^[a-zA-Z0-9_]{3,24}$/.test(username))return json({error:"Username must be 3–24 letters, numbers, or underscores."},400);
   if(password.length<10||password.length>128)return json({error:"Password must be 10–128 characters."},400);
   if(await env.DB.prepare("SELECT id FROM users WHERE username=? COLLATE NOCASE").bind(username).first())return json({error:"That username is already taken."},409);
-  stage="register:hash"; const user={id:id(),username},salt=random(16),hash=await passwordHash(password,salt);
-  stage="register:user-insert"; try{await env.DB.prepare("INSERT INTO users(id,username,password_hash,password_salt) VALUES(?,?,?,?)").bind(user.id,user.username,hash,salt).run();}catch(e){console.error("VideoLand registration insert failed",e?.message||String(e));return json({error:"Could not create this account. Try another username."},409);}
-  stage="register:session"; const token=await issueSession(user,env); return json({token,user},201);
+  const user={id:id(),username},salt=random(16),hash=await passwordHash(password,salt);
+  try{await env.DB.prepare("INSERT INTO users(id,username,password_hash,password_salt) VALUES(?,?,?,?)").bind(user.id,user.username,hash,salt).run();}catch(e){console.error("VideoLand registration insert failed",e?.message||String(e));return json({error:"Could not create this account. Try another username."},409);}
+  const token=await issueSession(user,env); return json({token,user},201);
  }
  if(path==="/api/auth/login"&&request.method==="POST"){
   const d=await body(request),username=String(d.username||"").trim(),password=String(d.password||"");
@@ -73,4 +73,4 @@ async function handle(request,env){
  if(block&&request.method==="POST"){const target=await env.DB.prepare("SELECT id FROM users WHERE username=? COLLATE NOCASE").bind(block[1]).first();if(!target||target.id===user.id)return json({error:"User not found."},404);await env.DB.prepare("INSERT OR IGNORE INTO blocks(blocker_id,blocked_id) VALUES(?,?)").bind(user.id,target.id).run();return json({ok:true});}
  return json({error:"Not found."},404);
 }
-export default {async fetch(request,env){const headers=cors(request);try{const response=await handle(request,env);const out=new Response(response.body,response);for(const [k,v] of Object.entries(headers))out.headers.set(k,v);out.headers.set("x-content-type-options","nosniff");out.headers.set("referrer-policy","no-referrer");return out;}catch(e){console.error("VideoLand API exception",JSON.stringify({stage,path:new URL(request.url).pathname,method:request.method,message:e?.message||String(e),stack:e?.stack||""}));return json({error:"The service could not complete that request."},500,headers);}}};
+export default {async fetch(request,env){const headers=cors(request);try{const response=await handle(request,env);const out=new Response(response.body,response);for(const [k,v] of Object.entries(headers))out.headers.set(k,v);out.headers.set("x-content-type-options","nosniff");out.headers.set("referrer-policy","no-referrer");return out;}catch(e){console.error("VideoLand API exception",JSON.stringify({path:new URL(request.url).pathname,method:request.method,message:e?.message||String(e),stack:e?.stack||""}));return json({error:"The service could not complete that request."},500,headers);}}};
