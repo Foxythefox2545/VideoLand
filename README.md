@@ -22,3 +22,11 @@ This is a front-end prototype. It does not yet include real user accounts, video
 - Database: PostgreSQL
 - Media: object storage and a video processing pipeline
 - Hosting: Render
+
+
+## Cloudflare deployment
+- Frontend: Cloudflare Pages (`videoland-635.pages.dev`)
+- API: Cloudflare Worker (`videoland-api.qzzszkeeu8is.workers.dev`)
+- Database: Cloudflare D1 (`videoland-db`, EU jurisdiction)
+- Direct messages use message requests: recipients must accept before either user can chat. Users can block other accounts.
+- Passwords are PBKDF2-SHA-256 hashed; session tokens are stored as hashes in D1. The browser keeps the short-lived session token in sessionStorage.
