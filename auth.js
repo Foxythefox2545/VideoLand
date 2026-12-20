@@ -41,7 +41,15 @@
     setStatus(currentUser?"Enter your FoxID username and password below to link the accounts.":"Enter your FoxID username and password in the fields below, then press Continue with FoxID. This sign-in stays on VideoLand; it does not open a separate page.","info");
     $("accountUsername").focus();
   };
-  $("githubAuth").onclick=() => setStatus("GitHub sign-in is planned. For now, use your separate VideoLand username and password.","info");
+  $("githubAuth").onclick=async() => {
+    const button=$("githubAuth");button.disabled=true;
+    try{
+      setStatus(currentUser?"Redirecting to GitHub to link your account...":"Redirecting to GitHub sign-in...","info");
+      const data=await api("/api/auth/github/start",{method:"POST",body:JSON.stringify({link:!!currentUser})});
+      if(!data.url)throw new Error("GitHub did not provide an authorization link.");
+      window.location.assign(data.url);
+    }catch(err){setStatus(err.message,"error");button.disabled=false;}
+  };
   $("accountForm").addEventListener("submit",async e=>{
     e.preventDefault();const username=$("accountUsername").value.trim(),password=$("accountPassword").value;
     $("accountSubmit").disabled=true;
@@ -111,6 +119,24 @@
     try{await loadDM();}catch(err){dmStatus(err.message,true);}
   };
   async function restore(){
+    const params=new URLSearchParams(window.location.search);
+    const githubCode=params.get("github_code"),githubError=params.get("github_error");
+    if(githubCode||githubError){
+      window.history.replaceState({},document.title,window.location.pathname+window.location.hash);
+      if(githubError){
+        const messages={cancelled:"GitHub sign-in was cancelled.",invalid_callback:"GitHub returned an incomplete sign-in response.",expired_state:"The GitHub sign-in session expired. Please try again.",token_exchange_failed:"GitHub could not complete authorization. Please try again.",profile_failed:"Could not read your GitHub profile.",link_session_expired:"Your VideoLand session expired. Sign in again and link GitHub.",already_linked:"This GitHub account is already linked to another VideoLand account.",account_already_has_github:"This VideoLand account already has a different GitHub account linked.",username_unavailable:"Could not create a unique VideoLand username. Please try again."};
+        dialog.showModal();setStatus(messages[githubError]||"GitHub sign-in could not be completed.","error");
+      }else{
+        try{
+          const response=await fetch(API+"/api/auth/github/exchange",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({code:githubCode})});
+          const data=await response.json().catch(()=>({error:"Unexpected server response."}));
+          if(!response.ok)throw new Error(data.error||"GitHub sign-in failed.");
+          token=data.token;sessionStorage.setItem("videoland_token",token);currentUser=data.user;updateProfile();
+          dialog.showModal();setStatus("Signed in with GitHub as @"+currentUser.username+".","info");
+        }catch(err){dialog.showModal();setStatus(err.message,"error");}
+      }
+      return;
+    }
     if(!token){updateProfile();return;}
     try{const data=await api("/api/auth/me");currentUser=data.user;updateProfile();}
     catch{token="";sessionStorage.removeItem("videoland_token");updateProfile();}
