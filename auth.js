@@ -125,6 +125,7 @@
       window.history.replaceState({},document.title,window.location.pathname+window.location.hash);
       if(githubError){
         const messages={cancelled:"GitHub sign-in was cancelled.",invalid_callback:"GitHub returned an incomplete sign-in response.",expired_state:"The GitHub sign-in session expired. Please try again.",token_exchange_failed:"GitHub could not complete authorization. Please try again.",profile_failed:"Could not read your GitHub profile.",link_session_expired:"Your VideoLand session expired. Sign in again and link GitHub.",already_linked:"This GitHub account is already linked to another VideoLand account.",account_already_has_github:"This VideoLand account already has a different GitHub account linked.",username_unavailable:"Could not create a unique VideoLand username. Please try again."};
+        if(token){try{const existing=await api("/api/auth/me");currentUser=existing.user;updateProfile();}catch{token="";sessionStorage.removeItem("videoland_token");}}
         dialog.showModal();setStatus(messages[githubError]||"GitHub sign-in could not be completed.","error");
       }else{
         try{
