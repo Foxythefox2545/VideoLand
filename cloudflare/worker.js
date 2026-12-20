@@ -11,6 +11,12 @@ async function body(request){try{return await request.json();}catch{return {};}}
 async function auth(request,env){const token=(request.headers.get("Authorization")||"").replace(/^Bearer\s+/i,"");if(!token)return null;return await env.DB.prepare("SELECT users.id,users.username FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.expires_at>? AND users.status='active'").bind(await digest(token),new Date().toISOString()).first();}
 async function issueSession(user,env){const token=random(32);await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)").bind(await digest(token),user.id,new Date(Date.now()+30*86400000).toISOString()).run();return token;}
 const id=()=>crypto.randomUUID();
+async function foxidProfile(accessToken){
+ const response=await fetch("https://foxid-api.onrender.com/api/v1/accounts/me",{headers:{authorization:"Bearer "+accessToken}});
+ if(!response.ok)return null;
+ const data=await response.json().catch(()=>null);
+ return data&&data.id!=null&&data.username?{id:String(data.id),username:String(data.username)}:null;
+}
 async function handle(request,env){
  
  const url=new URL(request.url),path=url.pathname;
@@ -24,6 +30,30 @@ async function handle(request,env){
   const user={id:id(),username},salt=random(16),hash=await passwordHash(password,salt);
   try{await env.DB.prepare("INSERT INTO users(id,username,password_hash,password_salt) VALUES(?,?,?,?)").bind(user.id,user.username,hash,salt).run();}catch(e){console.error("VideoLand registration insert failed",e?.message||String(e));return json({error:"Could not create this account. Try another username."},409);}
   const token=await issueSession(user,env); return json({token,user},201);
+ }
+ if(path==="/api/auth/foxid"&&request.method==="POST"){
+  const d=await body(request),accessToken=String(d.access_token||"");
+  if(!accessToken||accessToken.length>8192)return json({error:"A valid FoxID access token is required."},400);
+  const profile=await foxidProfile(accessToken);
+  if(!profile)return json({error:"FoxID rejected this sign-in. Please sign in again."},401);
+  const link=d.link===true;
+  if(link){
+   const local=await auth(request,env);
+   if(!local)return json({error:"Sign in to your existing VideoLand account first, then link FoxID."},401);
+   const mapped=await env.DB.prepare("SELECT user_id FROM foxid_identities WHERE foxid_account_id=?").bind(profile.id).first();
+   if(mapped&&mapped.user_id!==local.id)return json({error:"This FoxID account is already linked to another VideoLand account."},409);
+   await env.DB.prepare("INSERT OR IGNORE INTO foxid_identities(foxid_account_id,user_id,foxid_username) VALUES(?,?,?)").bind(profile.id,local.id,profile.username).run();
+   return json({ok:true,linked:true,user:local});
+  }
+  const mapped=await env.DB.prepare("SELECT u.id,u.username FROM foxid_identities x JOIN users u ON u.id=x.user_id WHERE x.foxid_account_id=? AND u.status='active'").bind(profile.id).first();
+  if(mapped)return json({token:await issueSession(mapped,env),user:mapped});
+  const username=profile.username.trim();
+  if(!/^[a-zA-Z0-9_]{3,24}$/.test(username))return json({error:"Your FoxID username cannot be used as a VideoLand username."},400);
+  if(await env.DB.prepare("SELECT id FROM users WHERE username=? COLLATE NOCASE").bind(username).first())return json({error:"A VideoLand account already uses this username. Sign in to that VideoLand account first, then choose Continue with FoxID to link it."},409);
+  const user={id:id(),username},salt=random(16),unusablePassword=random(48),hash=await passwordHash(unusablePassword,salt);
+  await env.DB.prepare("INSERT INTO users(id,username,password_hash,password_salt) VALUES(?,?,?,?)").bind(user.id,user.username,hash,salt).run();
+  await env.DB.prepare("INSERT INTO foxid_identities(foxid_account_id,user_id,foxid_username) VALUES(?,?,?)").bind(profile.id,user.id,profile.username).run();
+  return json({token:await issueSession(user,env),user},201);
  }
  if(path==="/api/auth/login"&&request.method==="POST"){
   const d=await body(request),username=String(d.username||"").trim(),password=String(d.password||"");
