@@ -38,7 +38,8 @@
     $("authSubtitle").textContent=currentUser?"Connect FoxID to your signed-in VideoLand account.":"Sign in with your FoxID username and password.";
     $("accountSubmit").textContent=currentUser?"Link FoxID account":"Continue with FoxID";
     $("accountPassword").autocomplete="current-password";
-    setStatus(currentUser?"Enter your FoxID credentials to link the accounts.":"Your FoxID password is sent only to FoxID, not stored by VideoLand.","info");
+    setStatus(currentUser?"Enter your FoxID username and password below to link the accounts.":"Enter your FoxID username and password in the fields below, then press Continue with FoxID. This sign-in stays on VideoLand; it does not open a separate page.","info");
+    $("accountUsername").focus();
   };
   $("githubAuth").onclick=() => setStatus("GitHub sign-in is planned. For now, use your separate VideoLand username and password.","info");
   $("accountForm").addEventListener("submit",async e=>{
@@ -48,7 +49,8 @@
       if(authProvider==="foxid"){
         const foxResponse=await fetch("https://foxid-api.onrender.com/api/v1/accounts/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({username,password,remember_me:true})});
         const foxData=await foxResponse.json().catch(()=>({detail:"Unexpected FoxID response."}));
-        if(!foxResponse.ok)throw new Error(foxData.detail||"FoxID sign-in failed.");
+        if(!foxResponse.ok)throw new Error(foxData.detail||foxData.error||"FoxID sign-in failed.");
+        if(!foxData.access_token)throw new Error("FoxID signed in but did not return an access token. Please try again.");
         const linked=await api("/api/auth/foxid",{method:"POST",body:JSON.stringify({access_token:foxData.access_token,link:!!currentUser})});
         if(currentUser&&linked.linked){setStatus("FoxID is now linked to @"+currentUser.username+".","info");$("accountPassword").value="";return;}
         token=linked.token;sessionStorage.setItem("videoland_token",token);currentUser=linked.user;updateProfile();setStatus("Signed in with FoxID as @"+currentUser.username+".","info");$("accountPassword").value="";return;
