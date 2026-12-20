@@ -1,0 +1,13 @@
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/config-schema.json",
+  "name": "videoland-api",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-20",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "videoland-db",
+      "database_id": "3713c1ed-ae54-40b9-a818-f81f4ec71a65"
+    }
+  ]
+}
