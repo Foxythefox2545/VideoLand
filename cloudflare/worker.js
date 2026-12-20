@@ -73,4 +73,3 @@ async function handle(request,env){
  return json({error:"Not found."},404);
 }
 export default {async fetch(request,env){const headers=cors(request);try{const response=await handle(request,env);const out=new Response(response.body,response);for(const [k,v] of Object.entries(headers))out.headers.set(k,v);out.headers.set("x-content-type-options","nosniff");out.headers.set("referrer-policy","no-referrer");return out;}catch(e){return json({error:"The service could not complete that request."},500,headers);}}};
---69078e3f6ab357bb1e76489fae267c39f897d6ff10a8f2f7de5a014a9df3--
