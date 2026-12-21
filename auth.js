@@ -1,5 +1,5 @@
 (() => {
-  const API = "https://videoland-api.qzzszkeeu8is.workers.dev";
+  const API = "https://videoland-neon-api.onrender.com";
   const $ = id => document.getElementById(id);
   const dialog = $("authDialog"), dmDialog = $("dmDialog");
   if (!dialog || !dmDialog) return;
