@@ -2,6 +2,8 @@ const express = require("express");
 const cors = require("cors");
 const crypto = require("node:crypto");
 const { Pool } = require("pg");
+const { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand } = require("@aws-sdk/client-s3");
+const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 
 const app = express();
 app.set("trust proxy", 1);
@@ -36,6 +38,102 @@ app.post("/api/dm/conversations/:id/accept",async(req,res)=>{try{const q=await p
 app.get("/api/dm/conversations/:id/messages",async(req,res)=>{try{const c=await pool.query("SELECT c.id,c.status FROM conversations c JOIN conversation_members m ON m.conversation_id=c.id WHERE c.id=$1 AND m.user_id=$2",[req.params.id,req.vlUser.id]);if(!c.rowCount)return res.status(404).json({error:"Conversation not found."});if(c.rows[0].status!=="accepted")return res.status(403).json({error:"This message request must be accepted before messages can be viewed or sent."});const m=await pool.query("SELECT id,sender_id,body,created_at FROM messages WHERE conversation_id=$1 ORDER BY created_at DESC LIMIT 100",[req.params.id]);res.json({messages:m.rows.reverse()});}catch(e){console.error("messages get",e);res.status(500).json({error:"Could not load messages."});}});
 app.post("/api/dm/conversations/:id/messages",async(req,res)=>{try{const c=await pool.query("SELECT c.id,c.status FROM conversations c JOIN conversation_members m ON m.conversation_id=c.id WHERE c.id=$1 AND m.user_id=$2",[req.params.id,req.vlUser.id]);if(!c.rowCount)return res.status(404).json({error:"Conversation not found."});if(c.rows[0].status!=="accepted")return res.status(403).json({error:"This message request must be accepted before messages can be viewed or sent."});const message=String(req.body.message||"").trim();if(!message||message.length>4000)return res.status(400).json({error:"Messages must be 1–4000 characters."});const id=crypto.randomUUID(),q=await pool.query("INSERT INTO messages(id,conversation_id,sender_id,body) VALUES($1,$2,$3,$4) RETURNING id,sender_id,body,created_at",[id,req.params.id,req.vlUser.id,message]);res.status(201).json({message:q.rows[0]});}catch(e){console.error("messages post",e);res.status(500).json({error:"Could not send message."});}});
 app.post("/api/users/:username/block",async(req,res)=>{try{const t=await pool.query("SELECT id FROM users WHERE lower(username)=lower($1)",[req.params.username]);if(!t.rowCount||t.rows[0].id===req.vlUser.id)return res.status(404).json({error:"User not found."});await pool.query("INSERT INTO blocks(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING",[req.vlUser.id,t.rows[0].id]);res.json({ok:true});}catch(e){console.error("block",e);res.status(500).json({error:"Could not block user."});}});
+
+const MEDIA_BUCKET = process.env.VIDEOLAND_MEDIA_BUCKET || "videoland-media";
+const mediaClient = () => {
+  if (!process.env.AWS_ACCESS_KEY_ID || !process.env.AWS_SECRET_ACCESS_KEY) return null;
+  return new S3Client({
+    region: process.env.AWS_REGION || "eu-central-1",
+    endpoint: process.env.AWS_ENDPOINT_URL_S3 || "https://br-red-darkness-bhchi59o.storage.c-10.eu-central-1.aws.neon.tech",
+    forcePathStyle: true,
+    credentials: { accessKeyId: process.env.AWS_ACCESS_KEY_ID, secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY }
+  });
+};
+const allowedMedia = new Set(["image/jpeg","image/png","image/webp","image/gif","video/mp4","video/webm","video/quicktime"]);
+const maxMediaBytes = type => type.startsWith("image/") ? 8 * 1024 * 1024 : 30 * 1024 * 1024;
+const durationLimit = kind => kind === "post" ? 20 : 60;
+app.post("/api/media/upload-url", async (req,res) => {
+  try {
+    const s3=mediaClient();
+    if(!s3) return res.status(503).json({error:"Media storage is not configured yet. Add the Neon storage credentials to the Render API environment."});
+    const kind=String(req.body.kind||"post"), contentType=String(req.body.contentType||"").toLowerCase();
+    const size=Number(req.body.size||0), duration=req.body.duration==null?null:Number(req.body.duration);
+    if(!["post","story","reel"].includes(kind)) return res.status(400).json({error:"Invalid content type."});
+    if(!allowedMedia.has(contentType)) return res.status(400).json({error:"Use a JPG, PNG, WebP, GIF, MP4, WebM, or MOV file."});
+    if(!Number.isFinite(size)||size<=0||size>maxMediaBytes(contentType)) return res.status(400).json({error:contentType.startsWith("image/")?"Images must be 8 MB or smaller.":"Videos must be 30 MB or smaller."});
+    if(contentType.startsWith("video/")&&(!Number.isFinite(duration)||duration<=0||duration>durationLimit(kind))) return res.status(400).json({error:"Video is too long. Maximum duration: "+durationLimit(kind)+" seconds."});
+    if(contentType.startsWith("image/")&&duration!==null) return res.status(400).json({error:"Image duration must be empty."});
+    const ext=({ "image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif","video/mp4":"mp4","video/webm":"webm","video/quicktime":"mov" })[contentType];
+    const key=req.vlUser.id+"/"+kind+"/"+crypto.randomUUID()+"."+ext;
+    const uploadUrl=await getSignedUrl(s3,new PutObjectCommand({Bucket:MEDIA_BUCKET,Key:key,ContentType:contentType}),{expiresIn:300});
+    res.json({key,uploadUrl,headers:{"Content-Type":contentType},maxBytes:maxMediaBytes(contentType)});
+  } catch(e) { console.error("media upload-url",e); res.status(503).json({error:"Could not prepare media upload. Check Neon storage credentials on the API service."}); }
+});
+app.post("/api/social/posts", async (req,res) => {
+  try {
+    const s3=mediaClient();
+    if(!s3) return res.status(503).json({error:"Media storage is not configured on the API."});
+    const kind=String(req.body.kind||"post"), key=String(req.body.key||""), caption=String(req.body.caption||"").trim();
+    const duration=req.body.duration==null?null:Number(req.body.duration);
+    if(!["post","story","reel"].includes(kind)||!key.startsWith(req.vlUser.id+"/"+kind+"/")||key.includes("..")) return res.status(400).json({error:"Invalid media reference."});
+    if(caption.length>1000) return res.status(400).json({error:"Caption must be 1000 characters or fewer."});
+    const head=await s3.send(new HeadObjectCommand({Bucket:MEDIA_BUCKET,Key:key}));
+    const mediaType=String(head.ContentType||"").toLowerCase(), size=Number(head.ContentLength||0);
+    if(!allowedMedia.has(mediaType)||size<=0||size>maxMediaBytes(mediaType)) return res.status(400).json({error:"Uploaded media type or size is not allowed."});
+    if(mediaType.startsWith("video/")&&(!Number.isFinite(duration)||duration<=0||duration>durationLimit(kind))) return res.status(400).json({error:"Video duration exceeds the allowed limit."});
+    if(kind==="reel"&&!mediaType.startsWith("video/")) return res.status(400).json({error:"Short videos must be video files."});
+    const id=crypto.randomUUID();
+    const expires=kind==="story"?new Date(Date.now()+24*60*60*1000):null;
+    const q=await pool.query("INSERT INTO social_posts(id,user_id,kind,caption,media_key,media_type,duration_seconds,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,kind,caption,media_type,duration_seconds,created_at,expires_at",[id,req.vlUser.id,kind,caption,key,mediaType,duration,expires]);
+    res.status(201).json({post:q.rows[0]});
+  } catch(e) { console.error("social create",e); res.status(500).json({error:"Could not publish this content. Make sure the upload completed."}); }
+});
+app.get("/api/social/feed", async (req,res) => {
+  try {
+    const s3=mediaClient();
+    if(!s3) return res.status(503).json({error:"Media storage is not configured on the API."});
+    const kind=String(req.query.kind||"post");
+    if(!["post","story","reel"].includes(kind)) return res.status(400).json({error:"Invalid feed."});
+    const q=await pool.query("SELECT p.id,p.user_id,u.username,p.kind,p.caption,p.media_key,p.media_type,p.duration_seconds,p.created_at,p.expires_at,(SELECT count(*)::int FROM social_likes l WHERE l.post_id=p.id) AS likes,(SELECT count(*)::int FROM social_comments c WHERE c.post_id=p.id) AS comments,EXISTS(SELECT 1 FROM social_likes l WHERE l.post_id=p.id AND l.user_id=$2) AS liked FROM social_posts p JOIN users u ON u.id=p.user_id WHERE p.kind=$1 AND (p.expires_at IS NULL OR p.expires_at>now()) ORDER BY p.created_at DESC LIMIT 60",[kind,req.vlUser.id]);
+    const items=await Promise.all(q.rows.map(async p=>({...p,media_url:await getSignedUrl(s3,new GetObjectCommand({Bucket:MEDIA_BUCKET,Key:p.media_key}),{expiresIn:3600})})));
+    res.json({items});
+  } catch(e) { console.error("social feed",e); res.status(500).json({error:"Could not load this feed."}); }
+});
+app.post("/api/social/posts/:id/like", async(req,res) => {
+  try {
+    const exists=await pool.query("SELECT 1 FROM social_posts WHERE id=$1 AND (expires_at IS NULL OR expires_at>now())",[req.params.id]);
+    if(!exists.rowCount) return res.status(404).json({error:"Post not found."});
+    const removed=await pool.query("DELETE FROM social_likes WHERE post_id=$1 AND user_id=$2 RETURNING post_id",[req.params.id,req.vlUser.id]);
+    if(!removed.rowCount) await pool.query("INSERT INTO social_likes(post_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING",[req.params.id,req.vlUser.id]);
+    const count=await pool.query("SELECT count(*)::int AS likes FROM social_likes WHERE post_id=$1",[req.params.id]);
+    res.json({liked:!removed.rowCount,likes:count.rows[0].likes});
+  } catch(e) { console.error("social like",e); res.status(500).json({error:"Could not update like."}); }
+});
+app.get("/api/social/posts/:id/comments", async(req,res) => {
+  try {
+    const q=await pool.query("SELECT c.id,c.body,c.created_at,u.username FROM social_comments c JOIN users u ON u.id=c.user_id WHERE c.post_id=$1 ORDER BY c.created_at ASC LIMIT 100",[req.params.id]);
+    res.json({comments:q.rows});
+  } catch(e) { console.error("social comments",e); res.status(500).json({error:"Could not load comments."}); }
+});
+app.post("/api/social/posts/:id/comments", async(req,res) => {
+  try {
+    const body=String(req.body.body||"").trim();
+    if(!body||body.length>1000) return res.status(400).json({error:"Comments must be 1–1000 characters."});
+    const exists=await pool.query("SELECT 1 FROM social_posts WHERE id=$1 AND (expires_at IS NULL OR expires_at>now())",[req.params.id]);
+    if(!exists.rowCount) return res.status(404).json({error:"Post not found."});
+    const q=await pool.query("INSERT INTO social_comments(id,post_id,user_id,body) VALUES($1,$2,$3,$4) RETURNING id,body,created_at",[crypto.randomUUID(),req.params.id,req.vlUser.id,body]);
+    res.status(201).json({comment:{...q.rows[0],username:req.vlUser.username}});
+  } catch(e) { console.error("social comment create",e); res.status(500).json({error:"Could not add comment."}); }
+});
+app.delete("/api/social/posts/:id", async(req,res) => {
+  try {
+    const q=await pool.query("DELETE FROM social_posts WHERE id=$1 AND user_id=$2 RETURNING media_key",[req.params.id,req.vlUser.id]);
+    if(!q.rowCount) return res.status(404).json({error:"Post not found."});
+    const s3=mediaClient(); if(s3) await s3.send(new DeleteObjectCommand({Bucket:MEDIA_BUCKET,Key:q.rows[0].media_key})).catch(e=>console.error("media delete",e));
+    res.json({ok:true});
+  } catch(e) { console.error("social delete",e); res.status(500).json({error:"Could not delete this post."}); }
+});
+
 app.use((err,_req,res,_next)=>{console.error("unhandled",err);res.status(500).json({error:"The service could not complete that request."});});
 const port=Number(process.env.PORT||3000);
 app.listen(port,"0.0.0.0",()=>console.log("VideoLand Neon API listening on",port));
