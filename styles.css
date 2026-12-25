@@ -133,3 +133,56 @@
   html.device-mobile .search{flex-basis:65px}
   html.device-mobile .actions .studio-nav-link:not([href]){display:none}
 }
+
+
+/* Mobile UI refinement v2 */
+@media (max-width: 700px), (pointer: coarse) and (max-device-width: 900px) {
+  html, body { width:100%; min-width:0; overflow-x:hidden; }
+  .topbar {
+    height:62px; padding:0 12px; gap:10px;
+    display:flex; justify-content:space-between;
+  }
+  .topbar .brand { flex:0 0 auto; min-width:0; font-size:18px; gap:6px; }
+  .topbar .mark { width:24px; height:24px; flex:0 0 24px; }
+  .topbar .search { display:none !important; }
+  .topbar .actions { flex:1 1 auto; min-width:0; margin-left:auto; gap:6px; justify-content:flex-end; }
+  .topbar .actions a.studio-nav-link { display:none !important; }
+  .topbar .actions #socialButton { padding:7px 8px; font-size:9px; }
+  .topbar .language-select { max-width:48px; height:32px; padding:0 3px; font-size:9px; }
+  .topbar .upload { width:32px; height:34px; flex:0 0 32px; border-radius:9px; font-size:20px; }
+  .topbar .avatar { width:32px; height:32px; flex:0 0 32px; }
+  .topbar #directMessagesButton { font-size:18px; }
+  main { width:100%; max-width:none; margin:0; padding:82px 14px 86px; }
+  .welcome { min-height:160px; gap:6px; overflow:hidden; }
+  .welcome>div:first-child { min-width:0; }
+  .welcome h1 { font-size:clamp(29px,8vw,36px); letter-spacing:-1.5px; }
+  .welcome p { max-width:210px; font-size:11px; }
+  .art { flex:0 0 100px; width:100px; margin:0 -8px 0 0; transform:scale(.62); transform-origin:center right; }
+  .feature { height:220px; margin:8px 0 30px; border-radius:14px; }
+  .feature-copy { left:17px; right:12px; top:62px; }
+  .feature h2 { font-size:29px; }
+  .feature p { max-width:230px; line-height:1.45; }
+  .section-head h2 { font-size:19px; }
+  .chips { gap:7px; padding:14px 0; }
+  .chip { padding:8px 11px; }
+  .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px 10px; }
+  .video-card { min-width:0; }
+  .thumb { aspect-ratio:16/10; }
+  .meta { gap:6px; padding-top:8px; }
+  .card-text h3 { font-size:10px; overflow-wrap:anywhere; }
+  .main-footer { margin-top:32px; }
+  .sidebar { height:58px; padding:4px 6px; }
+  .nav { min-width:0; }
+  dialog { max-width:calc(100vw - 20px); max-height:90dvh; overflow:auto; }
+}
+@media (max-width: 360px) {
+  .topbar { padding:0 8px; gap:6px; }
+  .topbar .brand { font-size:16px; }
+  .topbar .actions { gap:4px; }
+  .topbar .actions #socialButton { padding:6px; }
+  .topbar .language-select { max-width:42px; }
+  .topbar .upload { width:29px; flex-basis:29px; }
+  .topbar .avatar { width:29px; height:29px; flex-basis:29px; }
+  main { padding-left:11px; padding-right:11px; }
+  .grid { gap:15px 8px; }
+}
