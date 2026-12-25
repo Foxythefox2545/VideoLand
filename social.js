@@ -61,7 +61,7 @@
       if(kind==="reel"&&!isVideo)throw new Error("Short videos must be a video file.");
       const signed=await api("/api/media/upload-url",{method:"POST",body:JSON.stringify({kind,contentType:file.type,size:file.size,duration})});
       $("socialCreateStatus").textContent="Uploading media…";
-      const put=await fetch(signed.uploadUrl,{method:"PUT",headers:signed.headers,body:file});
+      const put=await fetch(API+"/api/media/upload?key="+encodeURIComponent(signed.key),{method:"PUT",headers:{authorization:"Bearer "+token(),"Content-Type":file.type},body:file});
       if(!put.ok)throw new Error("Media upload failed ("+put.status+").");
       $("socialCreateStatus").textContent="Publishing…";
       await api("/api/social/posts",{method:"POST",body:JSON.stringify({kind,key:signed.key,caption,duration})});
