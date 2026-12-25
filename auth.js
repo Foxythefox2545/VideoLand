@@ -20,7 +20,7 @@
     if(currentUser){$("authTitle").textContent="You're signed in."; $("authSubtitle").textContent="@"+currentUser.username; setStatus("Your VideoLand account is connected.","info");}
   }
   function setMode(next){
-    authProvider="videoland";mode=next;const signup=mode==="signup";
+    mode=next;const signup=mode==="signup";
     $("authTitle").textContent=signup?"Join VideoLand.":"Welcome back.";
     $("authSubtitle").textContent=signup?"Create your own space to save and share.":"Sign in to your VideoLand account.";
     $("loginTab").classList.toggle("active",!signup);$("signupTab").classList.toggle("active",signup);
@@ -31,42 +31,27 @@
   $("authClose").onclick=()=>dialog.close();
   $("loginTab").onclick=()=>setMode("login");
   $("signupTab").onclick=()=>setMode("signup");
-  let authProvider="videoland";
-  $("foxidAuth").onclick=() => {
-    authProvider="foxid";
-    $("authTitle").textContent=currentUser?"Link your FoxID account.":"Continue with FoxID.";
-    $("authSubtitle").textContent=currentUser?"Connect FoxID to your signed-in VideoLand account.":"Sign in with your FoxID username and password.";
-    $("accountSubmit").textContent=currentUser?"Link FoxID account":"Continue with FoxID";
-    $("accountPassword").autocomplete="current-password";
-    setStatus(currentUser?"Enter your FoxID username and password below to link the accounts.":"Enter your FoxID username and password in the fields below, then press Continue with FoxID. This sign-in stays on VideoLand; it does not open a separate page.","info");
-    $("accountUsername").focus();
-  };
-  $("githubAuth").onclick=async() => {
-    const button=$("githubAuth");button.disabled=true;
-    try{
-      setStatus(currentUser?"Redirecting to GitHub to link your account...":"Redirecting to GitHub sign-in...","info");
-      const data=await api("/api/auth/github/start",{method:"POST",body:JSON.stringify({link:!!currentUser})});
-      if(!data.url)throw new Error("GitHub did not provide an authorization link.");
-      window.location.assign(data.url);
-    }catch(err){setStatus(err.message,"error");button.disabled=false;}
-  };
   $("accountForm").addEventListener("submit",async e=>{
-    e.preventDefault();const username=$("accountUsername").value.trim(),password=$("accountPassword").value;
+    e.preventDefault();
+    const username=$("accountUsername").value.trim();
+    const password=$("accountPassword").value;
     $("accountSubmit").disabled=true;
     try{
-      if(authProvider==="foxid"){
-        const foxResponse=await fetch("https://foxid-api.onrender.com/api/v1/accounts/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({username,password,remember_me:true})});
-        const foxData=await foxResponse.json().catch(()=>({detail:"Unexpected FoxID response."}));
-        if(!foxResponse.ok)throw new Error(foxData.detail||foxData.error||"FoxID sign-in failed.");
-        if(!foxData.access_token)throw new Error("FoxID signed in but did not return an access token. Please try again.");
-        const linked=await api("/api/auth/foxid",{method:"POST",body:JSON.stringify({access_token:foxData.access_token,link:!!currentUser})});
-        if(currentUser&&linked.linked){setStatus("FoxID is now linked to @"+currentUser.username+".","info");$("accountPassword").value="";return;}
-        token=linked.token;sessionStorage.setItem("videoland_token",token);currentUser=linked.user;updateProfile();setStatus("Signed in with FoxID as @"+currentUser.username+".","info");$("accountPassword").value="";return;
-      }
-      const data=await api(mode==="signup"?"/api/auth/register":"/api/auth/login",{method:"POST",body:JSON.stringify({username,password})});
-      token=data.token;sessionStorage.setItem("videoland_token",token);currentUser=data.user;updateProfile();setStatus(mode==="signup"?"Your VideoLand account has been created.":"Welcome back, @"+currentUser.username+".","info");$("accountPassword").value="";
-    }catch(err){setStatus(err.message,"error");}
-    finally{$("accountSubmit").disabled=false;}
+      const data=await api(mode==="signup"?"/api/auth/register":"/api/auth/login",{
+        method:"POST",
+        body:JSON.stringify({username,password})
+      });
+      token=data.token;
+      sessionStorage.setItem("videoland_token",token);
+      currentUser=data.user;
+      updateProfile();
+      setStatus(mode==="signup"?"Your VideoLand account has been created.":"Welcome back, @"+currentUser.username+".","info");
+      $("accountPassword").value="";
+    }catch(err){
+      setStatus(err.message,"error");
+    }finally{
+      $("accountSubmit").disabled=false;
+    }
   });
   $("logoutButton").onclick=async()=>{
     try{await api("/api/auth/logout",{method:"POST"});}catch{}
