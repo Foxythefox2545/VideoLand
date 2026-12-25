@@ -8,7 +8,7 @@ const app = express();
 app.set("trust proxy", 1);
 app.use(express.json({limit:"32kb"}));
 const allowed = new Set(["https://videoland.onrender.com","https://videoland-635.pages.dev"]);
-app.use(cors({origin(origin,cb){cb(null,!origin||allowed.has(origin));},methods:["GET","POST","OPTIONS"],allowedHeaders:["content-type","authorization"]}));
+app.use(cors({origin(origin,cb){cb(null,!origin||allowed.has(origin));},methods:["GET","POST","PUT","OPTIONS"],allowedHeaders:["content-type","authorization"]}));
 const pool = new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:5,idleTimeoutMillis:30000,connectionTimeoutMillis:10000});
 const random = (n=32)=>crypto.randomBytes(n).toString("base64url");
 const digest = value=>crypto.createHash("sha256").update(value).digest("hex");
