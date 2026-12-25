@@ -3,7 +3,6 @@ const cors = require("cors");
 const crypto = require("node:crypto");
 const { Pool } = require("pg");
 const { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand } = require("@aws-sdk/client-s3");
-const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 
 const app = express();
 app.set("trust proxy", 1);
@@ -54,8 +53,7 @@ const maxMediaBytes = type => type.startsWith("image/") ? 8 * 1024 * 1024 : 30 *
 const durationLimit = kind => kind === "post" ? 20 : 60;
 app.post("/api/media/upload-url", async (req,res) => {
   try {
-    const s3=mediaClient();
-    if(!s3) return res.status(503).json({error:"Media storage is not configured yet. Add the Neon storage credentials to the Render API environment."});
+    if(!mediaClient()) return res.status(503).json({error:"Media storage is not configured yet. Add the Neon storage credentials to the Render API environment."});
     const kind=String(req.body.kind||"post"), contentType=String(req.body.contentType||"").toLowerCase();
     const size=Number(req.body.size||0), duration=req.body.duration==null?null:Number(req.body.duration);
     if(!["post","story","reel"].includes(kind)) return res.status(400).json({error:"Invalid content type."});
@@ -65,9 +63,18 @@ app.post("/api/media/upload-url", async (req,res) => {
     if(contentType.startsWith("image/")&&duration!==null) return res.status(400).json({error:"Image duration must be empty."});
     const ext=({ "image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif","video/mp4":"mp4","video/webm":"webm","video/quicktime":"mov" })[contentType];
     const key=req.vlUser.id+"/"+kind+"/"+crypto.randomUUID()+"."+ext;
-    const uploadUrl=await getSignedUrl(s3,new PutObjectCommand({Bucket:MEDIA_BUCKET,Key:key,ContentType:contentType}),{expiresIn:300});
-    res.json({key,uploadUrl,headers:{"Content-Type":contentType},maxBytes:maxMediaBytes(contentType)});
-  } catch(e) { console.error("media upload-url",e); res.status(503).json({error:"Could not prepare media upload. Check Neon storage credentials on the API service."}); }
+    res.json({key,maxBytes:maxMediaBytes(contentType)});
+  } catch(e) { console.error("media upload-url",e); res.status(500).json({error:"Could not prepare media upload."}); }
+});
+app.put("/api/media/upload", express.raw({type:()=>true,limit:"30mb"}), async(req,res) => {
+  try {
+    const s3=mediaClient(), key=String(req.query.key||""), contentType=String(req.get("content-type")||"").toLowerCase();
+    if(!s3) return res.status(503).json({error:"Media storage is not configured on the API."});
+    if(!key.startsWith(req.vlUser.id+"/")||key.includes("..")||!allowedMedia.has(contentType)) return res.status(400).json({error:"Invalid upload target or media type."});
+    if(!Buffer.isBuffer(req.body)||req.body.length===0||req.body.length>maxMediaBytes(contentType)) return res.status(400).json({error:"File is empty or exceeds the size limit."});
+    await s3.send(new PutObjectCommand({Bucket:MEDIA_BUCKET,Key:key,Body:req.body,ContentType:contentType}));
+    res.json({ok:true,key});
+  } catch(e) { console.error("media upload",e); res.status(500).json({error:"Could not upload media to Neon storage."}); }
 });
 app.post("/api/social/posts", async (req,res) => {
   try {
