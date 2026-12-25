@@ -32,3 +32,36 @@
 .social-create small{color:var(--muted);font-size:9px}
 .social-create .confirm{justify-self:start}
 @media(max-width:600px){.social-feed{grid-template-columns:1fr}.social-dialog{padding:18px}.social-tabs{gap:5px}.social-tabs button{padding:8px}}
+
+
+/* Device-aware layout: prefer a phone layout on mobile devices, even in desktop-site mode. */
+.device-mobile .topbar{height:64px;padding:0 14px;gap:12px}
+.device-mobile .brand{min-width:0;font-size:19px}
+.device-mobile .search{height:37px;max-width:180px}
+.device-mobile .search kbd{display:none}
+.device-mobile .sidebar{top:auto;bottom:0;left:0;width:100%;height:60px;padding:5px 8px;z-index:6;border:0;border-top:1px solid var(--line);flex-direction:row;justify-content:space-around}
+.device-mobile .sidebar>small,.device-mobile .sidebar hr,.device-mobile .sidebar-note,.device-mobile .sidebar footer{display:none}
+.device-mobile .nav{flex:1;min-width:0;height:48px;padding:2px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:15px}
+.device-mobile .nav span{font-size:8px;margin:0}
+.device-mobile .nav:nth-of-type(n+6){display:none}
+.device-mobile main{margin:0;padding:84px 16px 85px}
+.device-mobile .welcome{min-height:180px}
+.device-mobile .welcome h1{font-size:clamp(33px,8vw,40px)}
+.device-mobile .welcome p{max-width:230px;font-size:10px;line-height:1.5}
+.device-mobile .art{width:120px;height:140px;margin:0 -10px 0 0;transform:scale(.7);transform-origin:center right}
+.device-mobile .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 11px}
+.device-mobile .social-feed{grid-template-columns:1fr}
+.device-mobile .social-dialog,.device-mobile .dm-dialog{width:calc(100% - 18px);max-height:92vh;padding:18px}
+.device-mobile .social-tabs{gap:5px}
+.device-mobile .social-tabs button{padding:8px}
+.device-mobile .dm-layout{grid-template-columns:1fr}
+.device-mobile .dm-list{border-right:0;border-bottom:1px solid var(--line);max-height:210px;overflow:auto}
+.device-mobile .dm-empty{min-height:150px}
+.device-mobile .dm-messages{height:200px}
+.device-mobile .dm-chat{min-height:260px}
+@media(max-width:390px){
+  .device-mobile .search{max-width:115px}
+  .device-mobile .grid{grid-template-columns:1fr}
+  .device-mobile .thumb{aspect-ratio:16/8}
+  .device-mobile .art{transform:scale(.55);margin-right:-23px}
+}
