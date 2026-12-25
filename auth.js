@@ -31,27 +31,35 @@
   $("authClose").onclick=()=>dialog.close();
   $("loginTab").onclick=()=>setMode("login");
   $("signupTab").onclick=()=>setMode("signup");
-  $("accountForm").addEventListener("submit",async e=>{
+  const accountForm=$("accountForm");
+  accountForm.noValidate=true;
+  accountForm.addEventListener("submit",async e=>{
     e.preventDefault();
     const username=$("accountUsername").value.trim();
     const password=$("accountPassword").value;
-    $("accountSubmit").disabled=true;
+    if(!/^[A-Za-z0-9_]{3,24}$/.test(username)){
+      setStatus("Username must be 3–24 letters, numbers, or underscores.","error");
+      $("accountUsername").focus();return;
+    }
+    if(password.length<10||password.length>128){
+      setStatus("Password must be 10–128 characters.","error");
+      $("accountPassword").focus();return;
+    }
+    const button=$("accountSubmit");
+    button.disabled=true;
+    setStatus(mode==="signup"?"Creating your account…":"Signing you in…","info");
     try{
       const data=await api(mode==="signup"?"/api/auth/register":"/api/auth/login",{
-        method:"POST",
-        body:JSON.stringify({username,password})
+        method:"POST",body:JSON.stringify({username,password})
       });
-      token=data.token;
-      sessionStorage.setItem("videoland_token",token);
-      currentUser=data.user;
-      updateProfile();
+      if(!data.token||!data.user)throw new Error("The server returned an incomplete sign-in response.");
+      token=data.token;sessionStorage.setItem("videoland_token",token);
+      currentUser=data.user;updateProfile();
       setStatus(mode==="signup"?"Your VideoLand account has been created.":"Welcome back, @"+currentUser.username+".","info");
       $("accountPassword").value="";
     }catch(err){
-      setStatus(err.message,"error");
-    }finally{
-      $("accountSubmit").disabled=false;
-    }
+      setStatus(err.message||"Could not connect to VideoLand. Please try again.","error");
+    }finally{button.disabled=false;}
   });
   $("logoutButton").onclick=async()=>{
     try{await api("/api/auth/logout",{method:"POST"});}catch{}
