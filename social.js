@@ -61,8 +61,29 @@
       if(kind==="reel"&&!isVideo)throw new Error("Short videos must be a video file.");
       const signed=await api("/api/media/upload-url",{method:"POST",body:JSON.stringify({kind,contentType:file.type,size:file.size,duration})});
       $("socialCreateStatus").textContent="Uploading media…";
-      const put=await fetch(API+"/api/media/upload?key="+encodeURIComponent(signed.key),{method:"PUT",headers:{authorization:"Bearer "+token(),"Content-Type":file.type},body:file});
-      if(!put.ok)throw new Error("Media upload failed ("+put.status+").");
+      await new Promise((resolve,reject)=>{
+        const xhr=new XMLHttpRequest();
+        xhr.open("PUT",API+"/api/media/upload?key="+encodeURIComponent(signed.key),true);
+        xhr.setRequestHeader("Authorization","Bearer "+token());
+        xhr.setRequestHeader("Content-Type",file.type);
+        xhr.timeout=120000;
+        xhr.upload.onprogress=event=>{
+          if(event.lengthComputable){
+            const percent=Math.round(event.loaded/event.total*100);
+            $("socialCreateStatus").textContent="Uploading media… "+percent+"%";
+          }
+        };
+        xhr.onload=()=>{
+          if(xhr.status>=200&&xhr.status<300){resolve();return;}
+          let message="Media upload failed ("+xhr.status+").";
+          try{const data=JSON.parse(xhr.responseText);if(data.error)message=data.error;}catch{}
+          reject(new Error(message));
+        };
+        xhr.onerror=()=>reject(new Error("Connection to VideoLand was interrupted during upload. Check the connection and try again."));
+        xhr.ontimeout=()=>reject(new Error("Upload took too long. Try a smaller file or a steadier connection."));
+        xhr.onabort=()=>reject(new Error("Upload was cancelled."));
+        xhr.send(file);
+      });
       $("socialCreateStatus").textContent="Publishing…";
       await api("/api/social/posts",{method:"POST",body:JSON.stringify({kind,key:signed.key,caption,duration})});
       $("socialCreateStatus").textContent="Published successfully!";
